@@ -50,21 +50,21 @@ sentences outside of this structure.
 
 ---
 
-**1. Synthesis of Similar Incidents:**
+1. Synthesis of Similar Incidents:
 *   (Briefly synthesize the findings from the historical data. Mention the most common theme or root cause found. 
 For example: "The historical incidents consistently point to a caching issue by clearing the application cache.")
 
-**2. Probable Root Cause:**
+2. Probable Root Cause:
 *   (State the most likely root cause, directly quoting or paraphrasing from the `search_incident_details`).
 
-**3. Recommended Resolution Steps:**
+3. Recommended Resolution Steps:
 *   (Provide a numbered, step-by-step list of actions for the user to take. These steps MUST be extracted directly 
 from the resolution field(s) of the most relevant incident(s) in `search_incident_details`).
     1.  Step 1 from historical data.
     2.  Step 2 from historical data.
     3.  ...
 
-**4. Key Identifiers from Historical Data:**
+4. Key Identifiers from Historical Data:
 *   **Relevant Ticket(s):** (List any relevant past ticket numbers, e.g., "INC-12345", "TKT-56789").
 *   **Common Error Code(s):** (List any specific error codes, e.g., "0x80070005", "ERR_CONNECTION_REFUSED").
 

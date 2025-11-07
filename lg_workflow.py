@@ -8,7 +8,8 @@ from lg_tools import (generate_query_embedding,
                       perform_similarity_search,
                       generate_vertexai_recommendation_with_similarity_search,
                       perform_hallucinations_check,
-                      generate_vertexai_recommendation_with_web_search)
+                      generate_vertexai_recommendation_with_web_search,
+                      process_valid_user_query)
 import json
 import os
 
@@ -31,7 +32,31 @@ class AgentState(TypedDict):
     hallucination_check_counter: int
     terminate_process_due_to_no_ai_suggestion: str
     top_search_results: int
+    valid_query: bool
 
+
+def vaidate_user_query_agent(state: AgentState):
+    """Validate whether the user query semantically belongs to ITSM incident management domain."""
+    try:
+        logger.info(f"{vaidate_user_query_agent.__name__} started")
+        user_query = state.get("user_query", None)
+        log_agents_entries = state.get("log_agents_entries", None)
+        if not log_agents_entries:
+            log_agents_entries = []
+        if not user_query:
+            err_msg = "User query didn't found."
+            logger.exception(err_msg, exc_info=True)
+            raise Exception(err_msg)
+        dynamic_content = json.dumps({"user_query": user_query})
+        validation_response = process_valid_user_query.invoke(dynamic_content)
+        logger.info(f"Validation response from LLM: {validation_response}")
+        log_agents_entries.append(f"Agent:{vaidate_user_query_agent.__name__} validated user query with status as : {validation_response}.")
+        logger.info(f"{vaidate_user_query_agent.__name__} completed.")
+        return {"valid_query": validation_response,
+                "log_agents_entries": log_agents_entries}
+    except Exception as e:
+        logger.exception(f"Error in {vaidate_user_query_agent.__name__}. Exception: {e}", exc_info=True)
+        raise Exception()
 
 def user_query_embed_generator_agent(state: AgentState):
     """Generate the user query vector embeddings"""
@@ -45,7 +70,7 @@ def user_query_embed_generator_agent(state: AgentState):
             err_msg = "User query didn't found."
             logger.exception(err_msg, exc_info=True)
             raise Exception(err_msg)
-        query_embedding = generate_query_embedding.invoke(user_query)
+        query_embedding = generate_query_embedding.invoke(user_query) # returning user query only as of now.
         log_agents_entries.append(f"Agent:{user_query_embed_generator_agent.__name__} generated query vector embedding")
         logger.info(f"{user_query_embed_generator_agent.__name__} completed.")
         return {"query_embedding": query_embedding,
@@ -63,6 +88,7 @@ def similarity_search_executor_agent(state: AgentState):
         query_embedding = state.get("query_embedding", None)
         top_search_results = state.get("top_search_results")
         hallucination_check_counter = state.get("hallucination_check_counter")
+        query = state.get("user_query")
         if not query_embedding:
             err_msg = "Query Embedding not found."
             logger.exception(err_msg, exc_info=True)
@@ -74,7 +100,8 @@ def similarity_search_executor_agent(state: AgentState):
             logger.info(f"IMPORTANT: top search results modified: {top_search_results}")
         logger.info(f"Similarity search top search results counter: {top_search_results}")
         dynamic_content = json.dumps({"query_embedding": query_embedding,
-                                      "top_search_results": top_search_results})
+                                      "top_search_results": top_search_results,
+                                      "query": query})
         similarity_search_content = perform_similarity_search.invoke(dynamic_content)
         log_agents_entries.append(f"Agent:{similarity_search_executor_agent.__name__} generated "
                                   
@@ -209,12 +236,16 @@ def terminate_process_with_no_ai_suggestion(state: AgentState):
     try:
         logger.info(f"{terminate_process_with_no_ai_suggestion.__name__} started")
         log_agents_entries = state.get("log_agents_entries", None)
+        valid_user_query = state.get("valid_query", None)
         conversation_history = state.get("conversation_history")
+        if not valid_user_query:
+            terminate_process_due_to_no_ai_suggestion = "user query doesn't belong for AI Ops activity." 
+        else:
+            terminate_process_due_to_no_ai_suggestion = "There is no AI powered suggestion due to lack of " \
+                                                        "clarity of log details or limited searched_result. " \
+                                                        "Please rephrase the log alert and try again."
         log_agents_entries.append(f"Agent:{terminate_process_with_no_ai_suggestion.__name__} generated "
                                   f"ai powered recommendation.")
-        terminate_process_due_to_no_ai_suggestion = "There is no AI powered suggestion due to lack of " \
-                                                    "clarity of log details or limited searched_result. " \
-                                                    "Please rephrase the log alert and try again."
         conversation_history.append(f"agent message: {terminate_process_due_to_no_ai_suggestion}")
         logger.info(f"{terminate_process_with_no_ai_suggestion.__name__} completed.")
         return {"log_agents_entries": log_agents_entries,
@@ -268,11 +299,21 @@ def validate_hallucination(state: AgentState) -> str:
     else:
         return update_to_user_with_llm_recommendation_agent.__name__
 
+def validate_user_query(state: AgentState) -> str:
+    logger.info(f"Validating whether user query semantically belongs to ITSM incident management domain.")
+    if not state.get("valid_query"):
+        logger.info(f"User query is invalid as it doesn't belongs to ITSM incident management domain.")
+        return terminate_process_with_no_ai_suggestion.__name__
+    else:
+        logger.info(f"User query is valid and belongs to ITSM incident management domain.")
+        return user_query_embed_generator_agent.__name__
 
 def compile_graph():
     logger.info(f"start: {compile_graph.__name__}")
     memory_saver = MemorySaver()
     workflow = StateGraph(AgentState)
+    workflow.add_node(vaidate_user_query_agent.__name__,
+                      vaidate_user_query_agent)
     workflow.add_node(user_query_embed_generator_agent.__name__,
                       user_query_embed_generator_agent)
     workflow.add_node(similarity_search_executor_agent.__name__,
@@ -287,7 +328,14 @@ def compile_graph():
                       terminate_process_with_no_ai_suggestion)
     workflow.add_node(llm_generated_recommendation_with_web_search_agent.__name__,
                       llm_generated_recommendation_with_web_search_agent)
-    workflow.add_edge(START, user_query_embed_generator_agent.__name__)
+    workflow.add_edge(START, vaidate_user_query_agent.__name__)
+    workflow.add_conditional_edges(vaidate_user_query_agent.__name__,
+                                   validate_user_query,
+                                   {
+        user_query_embed_generator_agent.__name__: user_query_embed_generator_agent.__name__,
+        terminate_process_with_no_ai_suggestion.__name__: terminate_process_with_no_ai_suggestion.__name__
+
+    })
     workflow.add_edge(user_query_embed_generator_agent.__name__,
                       similarity_search_executor_agent.__name__)
     workflow.add_edge(similarity_search_executor_agent.__name__,

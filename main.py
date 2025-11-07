@@ -71,12 +71,15 @@ async def generate_agentic_result(user_request: UserRequest, request: Request):
         message_history.append(f"user logged alert: {query}")
         initial_state = {
             "user_query": query,
-            "conversation_history": message_history
+            "conversation_history": message_history,
+            "hallucination_check_counter": 0
         }
         logger.info(f"Invoking the graph to generate ai based assessment.")
         result = graph_app.invoke(initial_state, config=config)
         logger.info(f"Result from fresh claim execution: {result}")
-        if result.get("hallucination_existence"):
+        if not result.get("valid_query"):
+            return result.get("terminate_process_due_to_no_ai_suggestion")
+        elif result.get("hallucination_existence"):
             return result.get("terminate_process_due_to_no_ai_suggestion")
         else:
             return result.get("ai_powered_recommendations_with_similarity_search")
