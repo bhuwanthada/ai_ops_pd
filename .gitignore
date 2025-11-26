@@ -2,3 +2,5 @@
 pd_venv
 .idea
 __pycache__
+.venv
+logs
